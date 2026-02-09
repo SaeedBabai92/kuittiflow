@@ -1,0 +1,17 @@
+# Backend (kehitetään omassa branchissa)
+backend/
+
+# .NET build artifacts
+**/bin/
+**/obj/
+
+# Node / frontend
+node_modules/
+
+# OS / editor
+.DS_Store
+.vscode/
+.idea/
+
+# Logs
+*.log
