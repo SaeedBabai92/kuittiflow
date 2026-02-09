@@ -1,11 +1,14 @@
 // app.js
-// KuittiFlow – dev branch
-// Vastuu: UI-flow + paikallinen tallennus (localStorage). Backend tehdään omassa branchissa.
+// KuittiFlow – main branch
+// Vastuu: UI-flow + paikallinen tallennus (localStorage).
+// Backend analyysi tehdään omassa branchissa.
 
 (function () {
     "use strict";
 
     // ===== DOM refs =====
+    var approveBtn = document.querySelector("#receipt-review .btn-primary");
+
     var sections = document.querySelectorAll(".section");
     var navButtons = document.querySelectorAll(".nav button");
 
@@ -39,6 +42,9 @@
 
     var quickModeToggle = document.getElementById("quickModeToggle");
 
+    // Receipt review refs
+    var receiptReviewSection = document.getElementById("receipt-review");
+
     // ===== Storage keys =====
     var STORAGE_RECEIPTS = "kuittiflow.receipts.v1";
     var STORAGE_QUICKMODE = "kuittiflow.quickMode.v1";
@@ -51,9 +57,7 @@
 
     // ===== Helpers =====
     function euro(amount) {
-        // amount in number
         var fixed = (Math.round(amount * 100) / 100).toFixed(2);
-        // Finnish formatting: decimal comma
         return fixed.replace(".", ",") + " €";
     }
 
@@ -77,10 +81,9 @@
     }
 
     function getWeekStart(d) {
-        // Monday as start of week (ISO-ish)
         var date = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-        var day = date.getDay(); // 0=Sun ... 6=Sat
-        var diff = (day === 0 ? -6 : 1) - day; // move to Monday
+        var day = date.getDay();
+        var diff = (day === 0 ? -6 : 1) - day;
         date.setDate(date.getDate() + diff);
         date.setHours(0, 0, 0, 0);
         return date;
@@ -96,18 +99,41 @@
 
     function showSection(targetId) {
         for (var i = 0; i < sections.length; i++) {
-            var s = sections[i];
-            s.classList.toggle("active", s.id === targetId);
+            sections[i].classList.toggle("active", sections[i].id === targetId);
         }
         for (var j = 0; j < navButtons.length; j++) {
-            var btn = navButtons[j];
-            btn.classList.toggle("active", btn.dataset.target === targetId);
+            navButtons[j].classList.toggle("active", navButtons[j].dataset.target === targetId);
         }
     }
 
     function setToggle(el, on) {
         if (!el) return;
         el.classList.toggle("on", !!on);
+    }
+
+    // ===== Analysis mock (backend myöhemmin) =====
+    function getAnalysisResultMock() {
+        return {
+            signals: {
+                needsReview: true // muuta false testataksesi nopeaa polkua
+            },
+            data: {
+                storeName: "K-Market",
+                date: new Date().toISOString().slice(0, 10),
+                total: 12.45
+            }
+        };
+    }
+
+    function populateReceiptReview(data) {
+        if (!receiptReviewSection) return;
+        var inputs = receiptReviewSection.querySelectorAll("input");
+        for (var i = 0; i < inputs.length; i++) {
+            var input = inputs[i];
+            if (input.type === "text") input.value = data.storeName || "";
+            if (input.type === "date") input.value = data.date || "";
+            if (input.type === "number") input.value = data.total || "";
+        }
     }
 
     // ===== Render =====
@@ -147,68 +173,48 @@
 
     function renderKpis(receipts) {
         var today = new Date();
-
         var weekSum = 0, weekCount = 0;
         var monthSum = 0, monthCount = 0;
 
         for (var i = 0; i < receipts.length; i++) {
             var r = receipts[i];
             var dt = new Date(r.createdAt);
-
-            if (isSameWeek(dt, today)) {
-                weekSum += r.amount;
-                weekCount++;
-            }
-            if (isSameMonth(dt, today)) {
-                monthSum += r.amount;
-                monthCount++;
-            }
+            if (isSameWeek(dt, today)) { weekSum += r.amount; weekCount++; }
+            if (isSameMonth(dt, today)) { monthSum += r.amount; monthCount++; }
         }
 
         if (kpiWeek) kpiWeek.textContent = euro(weekSum);
         if (kpiWeekHint) kpiWeekHint.textContent = weekCount + " kuittia";
-
         if (kpiMonth) kpiMonth.textContent = euro(monthSum);
         if (kpiMonthHint) kpiMonthHint.textContent = monthCount + " kuittia";
     }
 
     function renderCompare(receipts) {
-        // Tässä branchissa pidetään vertailu yksinkertaisena:
-        // A = edellinen jakso, B = nykyinen jakso.
         var today = new Date();
-
-        var aStart, bStart;
-        var aEnd, bEnd;
+        var aStart, bStart, aEnd, bEnd;
 
         if (state.compareMode === "week") {
             bStart = getWeekStart(today);
-            aStart = new Date(bStart.getTime());
-            aStart.setDate(aStart.getDate() - 7);
-
-            bEnd = new Date(bStart.getTime()); bEnd.setDate(bEnd.getDate() + 7);
-            aEnd = new Date(aStart.getTime()); aEnd.setDate(aEnd.getDate() + 7);
-
+            aStart = new Date(bStart); aStart.setDate(aStart.getDate() - 7);
+            bEnd = new Date(bStart); bEnd.setDate(bEnd.getDate() + 7);
+            aEnd = new Date(aStart); aEnd.setDate(aEnd.getDate() + 7);
             if (leftLabel) leftLabel.textContent = "Edellinen viikko";
             if (rightLabel) rightLabel.textContent = "Tämä viikko";
         } else {
-            // month
             bStart = new Date(today.getFullYear(), today.getMonth(), 1);
             aStart = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-
             bEnd = new Date(today.getFullYear(), today.getMonth() + 1, 1);
             aEnd = new Date(today.getFullYear(), today.getMonth(), 1);
-
             if (leftLabel) leftLabel.textContent = "Edellinen kuukausi";
             if (rightLabel) rightLabel.textContent = "Tämä kuukausi";
         }
 
-        var aSum = 0, aCount = 0;
-        var bSum = 0, bCount = 0;
+        var aSum = 0, bSum = 0, aCount = 0, bCount = 0;
+        var receiptsAll = loadReceipts();
 
-        for (var i = 0; i < receipts.length; i++) {
-            var r = receipts[i];
+        for (var i = 0; i < receiptsAll.length; i++) {
+            var r = receiptsAll[i];
             var dt = new Date(r.createdAt);
-
             if (dt >= aStart && dt < aEnd) { aSum += r.amount; aCount++; }
             if (dt >= bStart && dt < bEnd) { bSum += r.amount; bCount++; }
         }
@@ -217,17 +223,13 @@
         if (rightValue) rightValue.textContent = euro(bSum);
         if (leftHint) leftHint.textContent = aCount + " kuittia";
         if (rightHint) rightHint.textContent = bCount + " kuittia";
-
-        var diff = bSum - aSum;
-        if (diffValue) diffValue.textContent = euro(diff);
+        if (diffValue) diffValue.textContent = euro(bSum - aSum);
     }
 
     function renderAll() {
         var receipts = loadReceipts();
-        // newest first
         receipts.sort(function (a, b) { return new Date(b.createdAt) - new Date(a.createdAt); });
         receipts = receipts.slice(0, 10);
-
         renderKpis(receipts);
         renderReceiptList(receipts);
         renderCompare(receipts);
@@ -235,15 +237,22 @@
 
     // ===== Actions =====
     function openCamera() {
-        if (!receiptInput) return;
-        receiptInput.click();
+        if (receiptInput) receiptInput.click();
+    }
+
+    function handleScanResultAfterAnalysis(photoDataUrl) {
+        var result = getAnalysisResultMock();
+        if (result.signals.needsReview) {
+            populateReceiptReview(result.data);
+            showSection("receipt-review");
+        } else {
+            addReceiptFromPhoto(photoDataUrl);
+            showSection("home");
+        }
     }
 
     function addReceiptFromPhoto(dataUrl) {
-        // Tässä branchissa emme tee OCR:ää, joten luodaan placeholder kuitti.
-        // Merchant + amount voidaan myöhemmin korvata OCR-tuloksilla.
         var receipts = loadReceipts();
-
         var newReceipt = {
             id: "r_" + Date.now(),
             createdAt: nowIso(),
@@ -251,11 +260,9 @@
             amount: 0.00,
             photoDataUrl: dataUrl
         };
-
         receipts.push(newReceipt);
         saveReceipts(receipts);
 
-        // Preview UI
         if (previewImg) previewImg.src = dataUrl;
         if (previewMeta) {
             previewMeta.textContent =
@@ -266,11 +273,39 @@
         if (previewCard) previewCard.style.display = "block";
 
         renderAll();
+        if (!state.quickMode) showSection("compare");
+    }
+    function saveReceiptFromReview() {
+        var section = document.getElementById("receipt-review");
+        if (!section) return;
 
-        // Quick mode: pysy etusivulla (default), muuten voisi hypätä vertailuun
-        if (!state.quickMode) {
-            showSection("compare");
+        var inputs = section.querySelectorAll("input");
+
+        var merchant = "";
+        var date = "";
+        var amount = 0;
+
+        for (var i = 0; i < inputs.length; i++) {
+            var input = inputs[i];
+            if (input.type === "text") merchant = input.value || "Tuntematon kauppa";
+            if (input.type === "date") date = input.value;
+            if (input.type === "number") amount = parseFloat(input.value) || 0;
         }
+
+        var receipts = loadReceipts();
+
+        receipts.push({
+            id: "r_" + Date.now(),
+            createdAt: date ? new Date(date).toISOString() : nowIso(),
+            merchant: merchant,
+            amount: amount,
+            photoDataUrl: null,
+            reviewed: true
+        });
+
+        saveReceipts(receipts);
+        renderAll();
+        showSection("home");
     }
 
     function resetAll() {
@@ -284,7 +319,7 @@
         var base = new Date();
 
         function push(daysAgo, amount, merchant) {
-            var d = new Date(base.getTime());
+            var d = new Date(base);
             d.setDate(d.getDate() - daysAgo);
             receipts.push({
                 id: "seed_" + Date.now() + "_" + daysAgo,
@@ -312,11 +347,9 @@
         });
     }
 
-    if (goCompareBtn) {
-        goCompareBtn.addEventListener("click", function () {
-            showSection("compare");
-        });
-    }
+    if (goCompareBtn) goCompareBtn.addEventListener("click", function () {
+        showSection("compare");
+    });
 
     if (scanBtn) scanBtn.addEventListener("click", openCamera);
     if (scanBtnTop) scanBtnTop.addEventListener("click", openCamera);
@@ -328,43 +361,37 @@
 
             var reader = new FileReader();
             reader.onload = function (e) {
-                addReceiptFromPhoto(e.target.result);
+                handleScanResultAfterAnalysis(e.target.result);
             };
             reader.readAsDataURL(file);
-
-            // mahdollistaa saman kuvan valinnan uudelleen
             receiptInput.value = "";
         });
     }
 
     if (resetBtn) resetBtn.addEventListener("click", resetAll);
+    if (approveBtn) {
+        approveBtn.addEventListener("click", saveReceiptFromReview);
+    }
+
     if (seedBtn) seedBtn.addEventListener("click", seedDemo);
 
-    // Compare pills
     if (compareMode) {
         compareMode.addEventListener("click", function (e) {
-            var target = e.target;
-            if (!target || !target.classList.contains("pill")) return;
-
-            var mode = target.getAttribute("data-mode");
-            if (mode !== "week" && mode !== "month") return;
-
-            state.compareMode = mode;
-
+            var t = e.target;
+            if (!t.classList.contains("pill")) return;
+            state.compareMode = t.getAttribute("data-mode");
             var pills = compareMode.querySelectorAll(".pill");
             for (var k = 0; k < pills.length; k++) {
-                pills[k].classList.toggle("active", pills[k].getAttribute("data-mode") === mode);
+                pills[k].classList.toggle("active", pills[k].getAttribute("data-mode") === state.compareMode);
             }
-
             renderAll();
         });
     }
 
-    // Quick mode toggle
     try {
         var savedQuick = localStorage.getItem(STORAGE_QUICKMODE);
         if (savedQuick === "0") state.quickMode = false;
-    } catch (e) { /* ignore */ }
+    } catch (e) { }
     setToggle(quickModeToggle, state.quickMode);
 
     if (quickModeToggle) {
