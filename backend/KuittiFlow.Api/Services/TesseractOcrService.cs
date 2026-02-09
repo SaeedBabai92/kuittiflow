@@ -43,6 +43,10 @@ namespace KuittiFlow.Api.Services
             TryDelete(tempImagePath);
             TryDelete(outputTextFile);
 
+            Console.WriteLine("===== OCR RAW START =====");
+            Console.WriteLine(text);
+            Console.WriteLine("===== OCR RAW END =====");
+
             return text;
         }
 
