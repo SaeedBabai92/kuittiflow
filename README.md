@@ -1,51 +1,52 @@
 # KuittiFlow
 
-KuittiFlow is a privacy-first receipt tracking app designed to help users understand their spending without accounts or cloud services.
+A small Finnish receipt tracker for comparing this week's or month's spending with the previous period. It runs without an account and keeps the spending history in the browser.
 
-All data stays on the user's device. The goal is to provide a simple, fast and transparent way to track expenses using receipts.
+**[Try the browser demo](https://saeedbabai92.github.io/kuittiflow/)** · [C# API and example response](backend/README.md) · [Test workflow](https://github.com/SaeedBabai92/kuittiflow/actions/workflows/ci.yml)
 
----
+## Try it in a minute
 
-## Core idea
+1. Choose **Kokeile esimerkkikuitteja** to load five sample purchases.
+2. Open **Vertailu** and switch between weeks and months.
+3. Choose **Lisää kuitti** on the home screen and enter a store, date and amount. Try `12,50`.
+4. Remove the examples in **Asetukset**. Your own entries stay in the list.
 
-- Add receipts quickly on mobile
-- Track total spending by week and month
-- Compare different periods (A vs B)
-- No accounts, no cloud sync
+The demo stores entries in this browser's local storage. Clearing site data removes them. Use sample purchases on a shared device. The public demo supports manual entry. To read images, run the app locally.
 
----
+## How it works
 
-## Scope (v1)
+| Part | Responsibility |
+| --- | --- |
+| [Browser app](app.js) | Plain JavaScript, HTML and CSS. Stores confirmed purchases, sums integer cents and compares calendar periods. |
+| [Local API](backend/KuittiFlow.Api) | ASP.NET Core on .NET 10. Accepts a JPEG or PNG and runs Tesseract locally to extract store, date, items and total. |
+| [Receipt checks](backend/KuittiFlow.Tests) | Exercises parsing, inconsistent totals, upload limits and error handling. |
 
-Included:
-- Manual receipt entry (total required, store optional)
-- Weekly and monthly summaries
-- Period comparison
-- Dark mode
+The home screen shows the ten latest purchases first. Summaries use **all** receipts in the period, including older entries hidden by the list limit. Weeks start on Monday. Dates follow the purchase date recorded on each receipt.
 
-Not included (by design):
-- OCR
-- Product-level categorization
-- Cloud sync or user accounts
+## Run locally
 
----
+From the repository root, use Node.js 22 or later. No npm install is required.
 
-## Technology
+```sh
+node scripts/serve.mjs
+```
 
-- Progressive Web App (PWA)
-- Vanilla HTML, CSS and JavaScript
-- On-device storage
-- No backend
+Open [the local app](http://127.0.0.1:5173/). For image recognition, install the .NET 10 SDK and Tesseract with Finnish and English language data. In a second terminal run the following command.
 
----
+```sh
+dotnet run --project backend/KuittiFlow.Api
+```
 
-## Development status
+Choose **Lue tiedot kuvasta**. The browser sends the selected image to the local API. Verify the proposed fields before saving. Only the confirmed purchase details are kept. See the [API guide](backend/README.md) for limits and troubleshooting.
 
-This project is in early development.
+## Verify
 
-Current focus:
-- UI structure
-- Navigation
-- Core data flow
+```sh
+node --test tests/frontend.test.cjs
+dotnet build kuittiflow.sln -c Release
+dotnet run --project backend/KuittiFlow.Tests -c Release --no-build
+```
 
-Distribution formats (APK / installable app) will be evaluated in later versions.
+These checks use synthetic data and can run without an OCR installation. The [optional OCR check](backend/README.md#build-and-test) also exercises Tesseract.
+
+[Contributing](CONTRIBUTING.md) · [Next steps](docs/roadmap.md) · [MIT license](LICENSE)

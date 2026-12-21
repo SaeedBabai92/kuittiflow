@@ -1,17 +1,25 @@
-# Backend (kehitetään omassa branchissa)
-backend/
-
-# .NET build artifacts
-**/bin/
-**/obj/
-
-# Node / frontend
-node_modules/
-
-# OS / editor
-.DS_Store
+# Local environment and IDE files
+.env
+.env.*
+!.env.example
+.vs/
 .vscode/
 .idea/
-
-# Logs
+.DS_Store
+*.user
+*.suo
 *.log
+
+# Output
+**/bin/
+**/obj/
+node_modules/
+TestResults/
+coverage/
+
+# Use synthetic fixtures in tests. Keep personal receipt images out of Git.
+receipts/
+*.jpeg
+*.jpg
+*.png
+!docs/images/*.png
