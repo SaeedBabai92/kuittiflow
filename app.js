@@ -1,409 +1,330 @@
-// app.js
-// KuittiFlow – main branch
-// Vastuu: UI-flow + paikallinen tallennus (localStorage).
-// Backend analyysi tehdään omassa branchissa.
-
+// KuittiFlow — paikallinen kuittikirjanpito
 (function () {
     "use strict";
 
-    // ===== DOM refs =====
-    var approveBtn = document.querySelector("#receipt-review .btn-primary");
+    const STORAGE_RECEIPTS = "kuittiflow.receipts.v1";
+    const STORAGE_QUICKMODE = "kuittiflow.quickMode.v1";
+    const localScan = [
+        "http://localhost:3000", "http://127.0.0.1:3000",
+        "http://localhost:5173", "http://127.0.0.1:5173"
+    ].includes(location.origin);
 
-    var sections = document.querySelectorAll(".section");
-    var navButtons = document.querySelectorAll(".nav button");
+    const el = id => document.getElementById(id);
+    const form = el("receiptForm");
+    const fields = el("receiptFields");
+    const photo = el("receiptPhotoInput");
+    const preview = el("photoPreviewImg");
+    const quickMode = el("quickModeToggle");
+    const sections = document.querySelectorAll(".section");
+    const navButtons = document.querySelectorAll(".nav button");
+    const compareButtons = document.querySelectorAll("#compareMode button");
+    const currency = new Intl.NumberFormat("fi-FI", { style: "currency", currency: "EUR" });
+    let mode = "week";
+    let expanded = false;
+    let pendingScan = null;
 
-    var receiptInput = document.getElementById("receiptPhotoInput");
-    var scanBtn = document.getElementById("scanBtn");
-    var scanBtnTop = document.getElementById("scanBtnTop");
-
-    var previewCard = document.getElementById("photoPreviewCard");
-    var previewImg = document.getElementById("photoPreviewImg");
-    var previewMeta = document.getElementById("photoPreviewMeta");
-
-    var receiptList = document.getElementById("receiptList");
-
-    var kpiWeek = document.getElementById("kpiWeek");
-    var kpiWeekHint = document.getElementById("kpiWeekHint");
-    var kpiMonth = document.getElementById("kpiMonth");
-    var kpiMonthHint = document.getElementById("kpiMonthHint");
-
-    var goCompareBtn = document.getElementById("goCompareBtn");
-    var resetBtn = document.getElementById("resetBtn");
-    var seedBtn = document.getElementById("seedBtn");
-
-    var compareMode = document.getElementById("compareMode");
-    var leftLabel = document.getElementById("leftLabel");
-    var rightLabel = document.getElementById("rightLabel");
-    var leftValue = document.getElementById("leftValue");
-    var rightValue = document.getElementById("rightValue");
-    var leftHint = document.getElementById("leftHint");
-    var rightHint = document.getElementById("rightHint");
-    var diffValue = document.getElementById("diffValue");
-
-    var quickModeToggle = document.getElementById("quickModeToggle");
-
-    // Receipt review refs
-    var receiptReviewSection = document.getElementById("receipt-review");
-
-    // ===== Storage keys =====
-    var STORAGE_RECEIPTS = "kuittiflow.receipts.v1";
-    var STORAGE_QUICKMODE = "kuittiflow.quickMode.v1";
-
-    // ===== State =====
-    var state = {
-        compareMode: "week",
-        quickMode: true
-    };
-
-    // ===== Helpers =====
-    function euro(amount) {
-        var fixed = (Math.round(amount * 100) / 100).toFixed(2);
-        return fixed.replace(".", ",") + " €";
+    // Ostos kuuluu kuittiin merkittyyn päivään riippumatta lisäysajasta tai aikavyöhykkeestä.
+    function localDate(date) {
+        const pad = number => String(number).padStart(2, "0");
+        return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
     }
 
-    function nowIso() {
-        return new Date().toISOString();
+    function receiptDay(receipt) {
+        if (receipt.receiptDate) return receipt.receiptDate;
+        // Aiempi lomake tallensi valitun päivän UTC-keskiyönä createdAt-kenttään.
+        if (receipt.reviewed) return receipt.createdAt.slice(0, 10);
+        return localDate(new Date(receipt.createdAt));
+    }
+
+    function validDay(value) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+        const date = new Date(value + "T12:00:00");
+        return Number.isFinite(date.getTime()) && localDate(date) === value;
+    }
+
+    function parseCents(value) {
+        const match = /^(\d{1,9})(?:[,.](\d{1,2}))?$/.exec(value.trim());
+        if (!match) return null;
+        return Number(match[1]) * 100 + Number((match[2] || "").padEnd(2, "0"));
+    }
+
+    function showError(id, message) {
+        el(id).textContent = message;
+        el(id).hidden = !message;
     }
 
     function loadReceipts() {
         try {
-            var raw = localStorage.getItem(STORAGE_RECEIPTS);
-            if (!raw) return [];
-            var parsed = JSON.parse(raw);
-            return Array.isArray(parsed) ? parsed : [];
-        } catch (e) {
-            return [];
+            const raw = localStorage.getItem(STORAGE_RECEIPTS);
+            const receipts = raw === null ? [] : JSON.parse(raw);
+            if (!Array.isArray(receipts) || !receipts.every(r =>
+                typeof r.merchant === "string" && Number.isFinite(r.amount) && validDay(receiptDay(r))
+            )) throw new Error("Invalid receipt data");
+            showError("storageError", "");
+            return receipts;
+        } catch {
+            showError("storageError", "Kuitteja ei voitu lukea. Tarkista selaimen tallennusasetukset. Tietoja ei korvattu.");
+            return null;
         }
     }
 
-    function saveReceipts(list) {
-        localStorage.setItem(STORAGE_RECEIPTS, JSON.stringify(list));
-    }
-
-    function getWeekStart(d) {
-        var date = new Date(d.getFullYear(), d.getMonth(), d.getDate());
-        var day = date.getDay();
-        var diff = (day === 0 ? -6 : 1) - day;
-        date.setDate(date.getDate() + diff);
-        date.setHours(0, 0, 0, 0);
-        return date;
-    }
-
-    function isSameWeek(a, b) {
-        return getWeekStart(a).getTime() === getWeekStart(b).getTime();
-    }
-
-    function isSameMonth(a, b) {
-        return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth();
-    }
-
-    function showSection(targetId) {
-        for (var i = 0; i < sections.length; i++) {
-            sections[i].classList.toggle("active", sections[i].id === targetId);
+    function saveReceipts(receipts) {
+        try {
+            localStorage.setItem(STORAGE_RECEIPTS, JSON.stringify(receipts));
+        } catch {
+            showError("storageError", "Tallennus epäonnistui. Tarkista selaimen tallennustila ja käyttöoikeudet.");
+            return false;
         }
-        for (var j = 0; j < navButtons.length; j++) {
-            navButtons[j].classList.toggle("active", navButtons[j].dataset.target === targetId);
-        }
+        renderAll();
+        return true;
     }
 
-    function setToggle(el, on) {
-        if (!el) return;
-        el.classList.toggle("on", !!on);
-    }
-
-    // ===== Analysis mock (backend myöhemmin) =====
-    function getAnalysisResultMock() {
-        return {
-            signals: {
-                needsReview: true // muuta false testataksesi nopeaa polkua
-            },
-            data: {
-                storeName: "K-Market",
-                date: new Date().toISOString().slice(0, 10),
-                total: 12.45
+    function showSection(id) {
+        if (id !== "receipt-review") {
+            if (pendingScan) pendingScan.abort();
+            pendingScan = null;
+            if (!preview.hidden) {
+                URL.revokeObjectURL(preview.src);
+                preview.removeAttribute("src");
+                preview.hidden = true;
             }
-        };
+        }
+        sections.forEach(section => section.classList.toggle("active", section.id === id));
+        navButtons.forEach(button => button.classList.toggle("active", button.dataset.target === id));
+        window.scrollTo(0, 0);
     }
 
-    function populateReceiptReview(data) {
-        if (!receiptReviewSection) return;
-        var inputs = receiptReviewSection.querySelectorAll("input");
-        for (var i = 0; i < inputs.length; i++) {
-            var input = inputs[i];
-            if (input.type === "text") input.value = data.storeName || "";
-            if (input.type === "date") input.value = data.date || "";
-            if (input.type === "number") input.value = data.total || "";
-        }
+    function setSummary(valueId, countId, period) {
+        el(valueId).textContent = currency.format(period.cents / 100);
+        el(countId).textContent = period.count === 1 ? "1 kuitti" : period.count + " kuittia";
     }
 
-    // ===== Render =====
-    function renderReceiptList(receipts) {
-        if (!receiptList) return;
+    function renderTotals(receipts, today) {
+        const year = today.getFullYear();
+        const month = today.getMonth();
+        const monday = today.getDate() - (today.getDay() + 6) % 7;
 
-        if (!receipts.length) {
-            receiptList.innerHTML = '<div class="muted">Ei kuitteja. Paina “Skannaa kuitti (kamera)”.</div>';
-            return;
+        function summarize(start, end) {
+            const from = localDate(start);
+            const until = localDate(end);
+            let cents = 0;
+            let count = 0;
+            for (const receipt of receipts) {
+                const day = receiptDay(receipt);
+                if (day >= from && day < until) {
+                    cents += Math.round(receipt.amount * 100);
+                    count++;
+                }
+            }
+            return { cents, count };
         }
 
-        var html = "";
-        for (var i = 0; i < receipts.length; i++) {
-            var r = receipts[i];
-            var dt = new Date(r.createdAt);
-            var dateStr = dt.toLocaleDateString("fi-FI");
-            html +=
-                '<div class="row">' +
-                '  <div class="left">' +
-                '    <div class="shop">' + escapeHtml(r.merchant) + '</div>' +
-                '    <div class="date">' + dateStr + '</div>' +
-                '  </div>' +
-                '  <div class="amount">' + euro(r.amount) + '</div>' +
-                '</div>';
-        }
-        receiptList.innerHTML = html;
+        const weekStart = new Date(year, month, monday);
+        const monthStart = new Date(year, month, 1);
+        const week = summarize(weekStart, new Date(year, month, monday + 7));
+        const currentMonth = summarize(monthStart, new Date(year, month + 1, 1));
+        setSummary("kpiWeek", "kpiWeekHint", week);
+        setSummary("kpiMonth", "kpiMonthHint", currentMonth);
+
+        const weekly = mode === "week";
+        const previous = weekly
+            ? summarize(new Date(year, month, monday - 7), weekStart)
+            : summarize(new Date(year, month - 1, 1), monthStart);
+        const current = weekly ? week : currentMonth;
+        el("leftLabel").textContent = weekly ? "Viime viikko" : "Viime kuukausi";
+        el("rightLabel").textContent = weekly ? "Tämä viikko" : "Tämä kuukausi";
+        setSummary("leftValue", "leftHint", previous);
+        setSummary("rightValue", "rightHint", current);
+        el("diffValue").textContent = currency.format((current.cents - previous.cents) / 100);
     }
 
-    function escapeHtml(s) {
-        return String(s)
-            .replace(/&/g, "&amp;")
-            .replace(/</g, "&lt;")
-            .replace(/>/g, "&gt;")
-            .replace(/"/g, "&quot;")
-            .replace(/'/g, "&#039;");
-    }
-
-    function renderKpis(receipts) {
-        var today = new Date();
-        var weekSum = 0, weekCount = 0;
-        var monthSum = 0, monthCount = 0;
-
-        for (var i = 0; i < receipts.length; i++) {
-            var r = receipts[i];
-            var dt = new Date(r.createdAt);
-            if (isSameWeek(dt, today)) { weekSum += r.amount; weekCount++; }
-            if (isSameMonth(dt, today)) { monthSum += r.amount; monthCount++; }
-        }
-
-        if (kpiWeek) kpiWeek.textContent = euro(weekSum);
-        if (kpiWeekHint) kpiWeekHint.textContent = weekCount + " kuittia";
-        if (kpiMonth) kpiMonth.textContent = euro(monthSum);
-        if (kpiMonthHint) kpiMonthHint.textContent = monthCount + " kuittia";
-    }
-
-    function renderCompare(receipts) {
-        var today = new Date();
-        var aStart, bStart, aEnd, bEnd;
-
-        if (state.compareMode === "week") {
-            bStart = getWeekStart(today);
-            aStart = new Date(bStart); aStart.setDate(aStart.getDate() - 7);
-            bEnd = new Date(bStart); bEnd.setDate(bEnd.getDate() + 7);
-            aEnd = new Date(aStart); aEnd.setDate(aEnd.getDate() + 7);
-            if (leftLabel) leftLabel.textContent = "Edellinen viikko";
-            if (rightLabel) rightLabel.textContent = "Tämä viikko";
-        } else {
-            bStart = new Date(today.getFullYear(), today.getMonth(), 1);
-            aStart = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-            bEnd = new Date(today.getFullYear(), today.getMonth() + 1, 1);
-            aEnd = new Date(today.getFullYear(), today.getMonth(), 1);
-            if (leftLabel) leftLabel.textContent = "Edellinen kuukausi";
-            if (rightLabel) rightLabel.textContent = "Tämä kuukausi";
-        }
-
-        var aSum = 0, bSum = 0, aCount = 0, bCount = 0;
-        var receiptsAll = loadReceipts();
-
-        for (var i = 0; i < receiptsAll.length; i++) {
-            var r = receiptsAll[i];
-            var dt = new Date(r.createdAt);
-            if (dt >= aStart && dt < aEnd) { aSum += r.amount; aCount++; }
-            if (dt >= bStart && dt < bEnd) { bSum += r.amount; bCount++; }
-        }
-
-        if (leftValue) leftValue.textContent = euro(aSum);
-        if (rightValue) rightValue.textContent = euro(bSum);
-        if (leftHint) leftHint.textContent = aCount + " kuittia";
-        if (rightHint) rightHint.textContent = bCount + " kuittia";
-        if (diffValue) diffValue.textContent = euro(bSum - aSum);
+    function isExample(receipt) {
+        return String(receipt.id).startsWith("seed_");
     }
 
     function renderAll() {
-        var receipts = loadReceipts();
-        receipts.sort(function (a, b) { return new Date(b.createdAt) - new Date(a.createdAt); });
-        receipts = receipts.slice(0, 10);
-        renderKpis(receipts);
-        renderReceiptList(receipts);
-        renderCompare(receipts);
-    }
+        const receipts = loadReceipts();
+        if (!receipts) return;
+        renderTotals(receipts, new Date());
+        receipts.sort((a, b) => receiptDay(b).localeCompare(receiptDay(a)) ||
+            new Date(b.createdAt) - new Date(a.createdAt));
 
-    // ===== Actions =====
-    function openCamera() {
-        if (receiptInput) receiptInput.click();
-    }
+        const hasExamples = receipts.some(isExample);
+        el("demoNote").hidden = el("compareDemoNote").hidden = !hasExamples;
+        el("seedBtn").textContent = hasExamples ? "Poista esimerkkikuitit" : "Lisää esimerkkikuitit";
+        el("resetBtn").disabled = receipts.length === 0;
+        el("emptyList").hidden = receipts.length > 0;
+        el("showAllBtn").hidden = receipts.length <= 10;
+        el("showAllBtn").textContent = expanded ? "Näytä 10 uusinta" : "Näytä kaikki";
+        const visible = expanded ? receipts : receipts.slice(0, 10);
+        el("listCount").textContent = receipts.length ? visible.length + " / " + receipts.length : "";
 
-    function handleScanResultAfterAnalysis(photoDataUrl) {
-        var result = getAnalysisResultMock();
-        if (result.signals.needsReview) {
-            populateReceiptReview(result.data);
-            showSection("receipt-review");
-        } else {
-            addReceiptFromPhoto(photoDataUrl);
-            showSection("home");
+        const list = el("receiptList");
+        list.replaceChildren();
+        for (const receipt of visible) {
+            const row = document.createElement("div");
+            row.className = "row";
+            const left = document.createElement("div");
+            left.className = "left";
+            const shop = document.createElement("div");
+            shop.className = "shop";
+            shop.textContent = receipt.merchant;
+            const date = document.createElement("div");
+            date.className = "date";
+            date.textContent = new Date(receiptDay(receipt) + "T12:00:00").toLocaleDateString("fi-FI")
+                + (isExample(receipt) ? " · Esimerkki" : "");
+            const amount = document.createElement("div");
+            amount.className = "amount";
+            amount.textContent = currency.format(receipt.amount);
+            left.append(shop, date);
+            row.append(left, amount);
+            list.append(row);
         }
     }
 
-    function addReceiptFromPhoto(dataUrl) {
-        var receipts = loadReceipts();
-        var newReceipt = {
-            id: "r_" + Date.now(),
-            createdAt: nowIso(),
-            merchant: "Tuntematon kauppa",
-            amount: 0.00,
-            photoDataUrl: dataUrl
-        };
-        receipts.push(newReceipt);
-        saveReceipts(receipts);
-
-        if (previewImg) previewImg.src = dataUrl;
-        if (previewMeta) {
-            previewMeta.textContent =
-                "Tallennettu: " +
-                new Date(newReceipt.createdAt).toLocaleDateString("fi-FI") +
-                " · Summa 0,00 € (OCR myöhemmin)";
-        }
-        if (previewCard) previewCard.style.display = "block";
-
-        renderAll();
-        if (!state.quickMode) showSection("compare");
+    function openReview(scanning) {
+        form.reset();
+        showError("formError", "");
+        fields.disabled = scanning;
+        el("receiptDate").value = scanning ? "" : localDate(new Date());
+        el("reviewNote").textContent = scanning ? "Luetaan kuittia…" : "Täytä kaikki kentät ennen tallennusta.";
+        showSection("receipt-review");
+        if (!scanning) el("merchant").focus();
     }
-    function saveReceiptFromReview() {
-        var section = document.getElementById("receipt-review");
-        if (!section) return;
 
-        var inputs = section.querySelectorAll("input");
-
-        var merchant = "";
-        var date = "";
-        var amount = 0;
-
-        for (var i = 0; i < inputs.length; i++) {
-            var input = inputs[i];
-            if (input.type === "text") merchant = input.value || "Tuntematon kauppa";
-            if (input.type === "date") date = input.value;
-            if (input.type === "number") amount = parseFloat(input.value) || 0;
+    form.addEventListener("submit", event => {
+        event.preventDefault();
+        if (fields.disabled) return;
+        const merchant = el("merchant").value.trim();
+        const receiptDate = el("receiptDate").value;
+        const cents = parseCents(el("amount").value);
+        if (!merchant || merchant.length > 120) {
+            return showError("formError", "Kirjoita kaupan nimi (1–120 merkkiä).");
         }
+        if (!validDay(receiptDate)) return showError("formError", "Tarkista ostopäivä.");
+        if (!cents) return showError("formError", "Kirjoita positiivinen summa enintään kahden desimaalin tarkkuudella, esimerkiksi 12,50.");
 
-        var receipts = loadReceipts();
-
+        const receipts = loadReceipts();
+        if (!receipts) return;
         receipts.push({
             id: "r_" + Date.now(),
-            createdAt: date ? new Date(date).toISOString() : nowIso(),
-            merchant: merchant,
-            amount: amount,
-            photoDataUrl: null,
+            createdAt: new Date().toISOString(),
+            receiptDate,
+            merchant,
+            amount: cents / 100,
             reviewed: true
         });
-
-        saveReceipts(receipts);
-        renderAll();
-        showSection("home");
-    }
-
-    function resetAll() {
-        localStorage.removeItem(STORAGE_RECEIPTS);
-        if (previewCard) previewCard.style.display = "none";
-        renderAll();
-    }
-
-    function seedDemo() {
-        var receipts = loadReceipts();
-        var base = new Date();
-
-        function push(daysAgo, amount, merchant) {
-            var d = new Date(base);
-            d.setDate(d.getDate() - daysAgo);
-            receipts.push({
-                id: "seed_" + Date.now() + "_" + daysAgo,
-                createdAt: d.toISOString(),
-                merchant: merchant,
-                amount: amount,
-                photoDataUrl: null
-            });
-        }
-
-        push(1, 12.40, "K-Market");
-        push(2, 5.90, "Lidl");
-        push(4, 27.10, "Prisma");
-        push(9, 8.25, "Alepa");
-        push(16, 44.80, "Tokmanni");
-
-        saveReceipts(receipts);
-        renderAll();
-    }
-
-    // ===== Wire up events =====
-    for (var i = 0; i < navButtons.length; i++) {
-        navButtons[i].addEventListener("click", function () {
-            showSection(this.dataset.target);
-        });
-    }
-
-    if (goCompareBtn) goCompareBtn.addEventListener("click", function () {
-        showSection("compare");
+        if (saveReceipts(receipts)) showSection(quickMode.checked ? "home" : "compare");
     });
 
-    if (scanBtn) scanBtn.addEventListener("click", openCamera);
-    if (scanBtnTop) scanBtnTop.addEventListener("click", openCamera);
-
-    if (receiptInput) {
-        receiptInput.addEventListener("change", function () {
-            var file = this.files && this.files[0];
-            if (!file) return;
-
-            var reader = new FileReader();
-            reader.onload = function (e) {
-                handleScanResultAfterAnalysis(e.target.result);
-            };
-            reader.readAsDataURL(file);
-            receiptInput.value = "";
-        });
-    }
-
-    if (resetBtn) resetBtn.addEventListener("click", resetAll);
-    if (approveBtn) {
-        approveBtn.addEventListener("click", saveReceiptFromReview);
-    }
-
-    if (seedBtn) seedBtn.addEventListener("click", seedDemo);
-
-    if (compareMode) {
-        compareMode.addEventListener("click", function (e) {
-            var t = e.target;
-            if (!t.classList.contains("pill")) return;
-            state.compareMode = t.getAttribute("data-mode");
-            var pills = compareMode.querySelectorAll(".pill");
-            for (var k = 0; k < pills.length; k++) {
-                pills[k].classList.toggle("active", pills[k].getAttribute("data-mode") === state.compareMode);
+    async function readPhoto(file) {
+        if (!localScan || !file) return;
+        openReview(true);
+        const controller = new AbortController();
+        pendingScan = controller;
+        const timeout = setTimeout(() => controller.abort(), 30000);
+        const note = el("reviewNote");
+        try {
+            if (!["image/jpeg", "image/png"].includes(file.type) || !file.size || file.size > 8 * 1024 * 1024) {
+                note.textContent = "Valitse JPEG- tai PNG-kuva (enintään 8 MiB) tai täytä tiedot itse.";
+                return;
             }
-            renderAll();
+            preview.src = URL.createObjectURL(file);
+            preview.hidden = false;
+            const body = new FormData();
+            body.append("image", file);
+            const response = await fetch("http://localhost:5254/api/receipts", {
+                method: "POST", body, signal: controller.signal, credentials: "omit", redirect: "error"
+            });
+            if (!response.ok) throw new Error("OCR failed");
+            const result = await response.json();
+            if (pendingScan !== controller) return;
+            const store = typeof result.storeName === "string" ? result.storeName.trim() : "";
+            const day = result.receiptDate;
+            const cents = Number.isFinite(result.totalAmount) ? parseCents(String(result.totalAmount)) : null;
+            el("merchant").value = store.length <= 120 ? store : "";
+            el("receiptDate").value = validDay(day) ? day : "";
+            el("amount").value = cents ? (cents / 100).toFixed(2).replace(".", ",") : "";
+            note.textContent = result.signals?.needsReview !== false || !el("merchant").value || !el("receiptDate").value || !cents
+                ? "Tunnistus on epävarma. Tarkista ja täydennä tiedot ennen tallennusta."
+                : "Tarkista kuvasta poimitut tiedot ennen tallennusta.";
+        } catch {
+            if (pendingScan === controller) {
+                note.textContent = "Kuvan tunnistus epäonnistui. Täytä tiedot itse tai kokeile uudelleen, kun paikallinen palvelu on käynnissä.";
+            }
+        } finally {
+            clearTimeout(timeout);
+            if (pendingScan === controller) {
+                fields.disabled = false;
+                pendingScan = null;
+            }
+        }
+    }
+
+    function toggleExamples() {
+        const receipts = loadReceipts();
+        if (!receipts) return;
+        if (receipts.some(isExample)) {
+            saveReceipts(receipts.filter(receipt => !isExample(receipt)));
+            return;
+        }
+        const examples = [
+            [0, 12.40, "K-Market"], [1, 5.90, "Lidl"], [4, 27.10, "Prisma"],
+            [9, 8.25, "Alepa"], [16, 44.80, "Tokmanni"]
+        ];
+        for (const [daysAgo, amount, merchant] of examples) {
+            const date = new Date();
+            date.setDate(date.getDate() - daysAgo);
+            receipts.push({
+                id: "seed_" + daysAgo, receiptDate: localDate(date),
+                createdAt: date.toISOString(), amount, merchant
+            });
+        }
+        if (saveReceipts(receipts)) showSection("home");
+    }
+
+    navButtons.forEach(button => button.addEventListener("click", () => showSection(button.dataset.target)));
+    el("goCompareBtn").addEventListener("click", () => showSection("compare"));
+    el("addBtn").addEventListener("click", () => openReview(false));
+    el("cancelBtn").addEventListener("click", () => showSection("home"));
+    el("showAllBtn").addEventListener("click", () => {
+        expanded = !expanded;
+        renderAll();
+    });
+    compareButtons.forEach(button => button.addEventListener("click", () => {
+        mode = button.dataset.mode;
+        compareButtons.forEach(option => option.setAttribute("aria-pressed", String(option === button)));
+        renderAll();
+    }));
+
+    if (localScan) {
+        el("scanOptions").hidden = false;
+        el("scanBtn").addEventListener("click", () => photo.click());
+        photo.addEventListener("change", () => {
+            const file = photo.files[0];
+            photo.value = "";
+            return readPhoto(file);
         });
     }
+
+    el("tryBtn").addEventListener("click", toggleExamples);
+    el("seedBtn").addEventListener("click", toggleExamples);
+    el("resetBtn").addEventListener("click", () => {
+        if (window.confirm("Poistetaanko kaikki tämän selaimen kuitit pysyvästi?")) saveReceipts([]);
+    });
 
     try {
-        var savedQuick = localStorage.getItem(STORAGE_QUICKMODE);
-        if (savedQuick === "0") state.quickMode = false;
-    } catch (e) { }
-    setToggle(quickModeToggle, state.quickMode);
-
-    if (quickModeToggle) {
-        quickModeToggle.addEventListener("click", function () {
-            state.quickMode = !state.quickMode;
-            setToggle(quickModeToggle, state.quickMode);
-            localStorage.setItem(STORAGE_QUICKMODE, state.quickMode ? "1" : "0");
-        });
+        quickMode.checked = localStorage.getItem(STORAGE_QUICKMODE) !== "0";
+    } catch {
+        quickMode.checked = true;
     }
+    quickMode.addEventListener("change", () => {
+        try {
+            localStorage.setItem(STORAGE_QUICKMODE, quickMode.checked ? "1" : "0");
+        } catch {
+            showError("storageError", "Asetusta ei voitu tallentaa tähän selaimeen.");
+        }
+    });
 
-    // ===== Init =====
-    showSection("home");
     renderAll();
-
 })();
